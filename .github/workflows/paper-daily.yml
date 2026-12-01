@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   collect-and-deploy:
-    if: ${{ !(github.event_name == 'push' && github.event.head_commit.message == 'publish verified Paper Daily snapshot 2026-11-30') && (github.event_name != 'issues' || github.event.issue.title == 'Research Interests') }}
+    if: github.event_name != 'issues' || github.event.issue.title == 'Research Interests'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -151,76 +151,3 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
-  recover-snapshot:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'publish verified Paper Daily snapshot 2026-11-30' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 0d87283b62dcec10ed0f66e1e7a81b595e34bb3e
-          persist-credentials: false
-      - name: Restore exactly the saved November 30 data
-        id: restore
-        uses: actions/cache/restore@v4
-        with:
-          path: .paper-cache
-          key: paper-data-46346033225-1
-          fail-on-cache-miss: true
-      - name: Verify snapshot against original artifact
-        if: steps.restore.outputs.cache-hit == 'true'
-        shell: bash
-        run: |
-          install -Dm644 .paper-cache/papers.json snapshot/data/papers.json
-          install -Dm644 .paper-cache/conference_papers.json snapshot/data/conference_papers.json
-          install -m644 web/index.html web/app.js web/styles.css snapshot/
-          cd snapshot
-          sha256sum -c <<'SUMS'
-          35ec3c01635f3dd70996653a91b17f30990f5bd981a2a0cd85bee2104a1011c0  data/papers.json
-          61dcda6746dda39efd7ddb633b834439ce1dd90f6c5284e8eea4ba94516175d8  data/conference_papers.json
-          15fed589dae90292e245c723b8b3ce9b9a67a942426a0be19a5924c34da86eb4  index.html
-          8b7c94f32a0cd2910c4ecfd7bf6ec7c24b4bdacf563537ab9e4b4fa68604862c  app.js
-          93e592da4d17cbd57b3da8614871e7c17d48c7fd6765a384760e299f5d9b94f9  styles.css
-          SUMS
-      - uses: actions/upload-pages-artifact@v3
-        if: steps.restore.outputs.cache-hit == 'true'
-        with:
-          path: snapshot
-  publish-recovered-snapshot:
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'publish verified Paper Daily snapshot 2026-11-30' }}
-    needs: recover-snapshot
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Wait until the Pages artifact can be located
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          for attempt in {1..12}; do
-            if count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length'); then
-              if [[ "$count" == 1 ]]; then exit 0; fi
-              if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 1 )); then echo "Found duplicate artifacts"; exit 1; fi
-            fi
-            sleep 5
-          done
-          echo "Pages artifact did not become visible"
-          exit 1
-      - name: Refuse to overwrite a fresh or unknown live version
-        shell: bash
-        run: |
-          curl -fsSL --retry 3 --max-time 15 "https://lcwave.github.io/paper-daily/data/papers.json?recovery=${GITHUB_RUN_ID}-$(date +%s)" -o live.json
-          python3 -c 'import json; d=json.load(open("live.json")); date=d["generated_at"]; print(date); assert date == "Sun, 29 Nov 2026 02:56:03 +0000", "Live version changed; not overwriting"'
-      - name: Deploy verified snapshot
-        id: deployment
-        uses: actions/deploy-pages@v4
